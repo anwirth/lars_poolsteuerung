@@ -1,0 +1,14 @@
+# KiCad
+*.kicad_prl
+*-backups/
+.history/
+*.lck
+
+# Python
+__pycache__/
+*.pyc
+
+# Sonstiges
+*.pdf
+*.code-workspace
+.claude/

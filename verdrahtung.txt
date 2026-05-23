@@ -1,0 +1,174 @@
+================================================================================
+  POOL-CONTROLLER  —  Verdrahtungsdiagramm  (ESP32 Dev Module, 30-Pin)
+================================================================================
+
+  Verwendete Boards: Binghe ESP-32-32D (Typ-C) ODER GTIWUNG ESP32 Breakout.
+  Beide sind 30-polig. Die GPIO-Nummern im Sketch sind identisch.
+
+  Übersicht Spannungsversorgung:
+
+  230V Steckdose
+     │
+     └─► AC-DC Modul (220V → 5V) ──┬──► ESP32 VIN   (5V)
+                                    │         └─ intern → 3V3 ──► OLED VCC
+                                    │                          ──► DS18B20 VCC
+                                    └──► Relais-Modul VCC (5V)
+  GND  ──────────────────────────── ESP32 GND = Relais GND = Sensor GND = OLED GND
+
+════════════════════════════════════════════════════════════════════════════════
+  1. STROMVERSORGUNG  —  AC-DC Modul 220V → 5V  (APKLVSR)
+════════════════════════════════════════════════════════════════════════════════
+
+  Das Modul sitzt fest im Gehäuse und ersetzt ein USB-Netzteil.
+
+  AC-DC Modul Eingang:
+    L (Phase)  ◄──── Eurostecker-Kabel braun (oder schwarz)
+    N (Neutral)◄──── Eurostecker-Kabel blau
+
+  AC-DC Modul Ausgang:
+    +5V ──────────────┬──► ESP32 VIN-Pin
+                      └──► Relais-Modul VCC
+    GND ──────────────────► ESP32 GND  (gemeinsame Masse für alles)
+
+  ⚠  230V-Verdrahtung (Eingangsseite des Moduls) NUR von einer
+     Elektrofachkraft anschließen lassen!
+
+  Das Eurostecker-Kabel (2-polig, kein PE) ist für die Steuerelektronik.
+  Die Pumpe braucht eine SEPARATE 3-adrige Zuleitung mit Schutzleiter.
+
+════════════════════════════════════════════════════════════════════════════════
+  2. DS18B20  —  Temperatursensoren  (beide am selben OneWire-Bus)
+════════════════════════════════════════════════════════════════════════════════
+
+  Beide Sensoren teilen sich dieselben drei Adern:
+
+  ESP32 3V3 ──────────────────────────────┬─── DS18B20 [Pool]  VCC (rot)
+                                          │
+                        4,7 kΩ            │    DS18B20 [Pool]  DATA (gelb) ──┐
+  ESP32 3V3 ──────┤ Widerstand ├──────────┼─── DS18B20 [Pool]  GND (schwarz) │
+                                          │                                  │
+  ESP32 GPIO4 ─────────────────────────── ┘◄──────────────────────────────────┘
+                                          │
+                                          ├─── DS18B20 [Solar] VCC (rot)
+                                          │    DS18B20 [Solar] DATA (gelb) ──┐
+                                          ├─── DS18B20 [Solar] GND (schwarz) │
+                                          │◄──────────────────────────────────┘
+                                         GND
+
+  ┌─ Wichtig ─────────────────────────────────────────────────────────────────┐
+  │                                                                           │
+  │   100 nF zwischen VCC und GND direkt am Sensor einlöten                  │
+  │   → stabilisiert Versorgung über das lange (5 m) Kabel                   │
+  │                                                                           │
+  │   3-Draht-Modus verwenden (VCC + GND + DATA), KEIN Parasitic-Mode!       │
+  │   Pull-up-Widerstand: 4,7 kΩ (ein einziger Widerstand für beide Sensoren)│
+  └───────────────────────────────────────────────────────────────────────────┘
+
+════════════════════════════════════════════════════════════════════════════════
+  3. RELAIS-MODUL  —  GTIWUNG 1-Kanal 5V  (schaltet die Pumpe)
+════════════════════════════════════════════════════════════════════════════════
+
+  5V (vom AC-DC Modul) ──── Relais VCC
+  ESP32 GND             ──── Relais GND
+  ESP32 GPIO16          ──── Relais IN
+
+  Das Relais-Modul braucht 5V an VCC (für die Relaisspule).
+  Das Trigger-Signal von GPIO16 ist 3,3V — das reicht für den
+  Optokoppler (PC817) bei diesem Modultyp problemlos aus.
+
+  Relais-Schaltzustand im Code:
+    GPIO16 HIGH → Relais zieht an → Pumpe EIN
+    GPIO16 LOW  → Relais fällt ab → Pumpe AUS  (auch beim Booten)
+
+                          ┌──────────────────────────────┐
+                          │   Relais-Modul               │
+                          │                              │
+  230V PHASE ────────────►│ COM                          │
+                          │ NO  ──────────────────────► Pumpe (Phase)
+                          │ NC  (nicht belegt)           │
+                          └──────────────────────────────┘
+  230V NEUTRAL ────────────────────────────────────────► Pumpe (Neutral)
+  230V PE      ────────────────────────────────────────► Pumpe (PE/Schutzleiter)
+
+  ⚠  230V-Seite NUR von einer Elektrofachkraft anschließen lassen!
+
+════════════════════════════════════════════════════════════════════════════════
+  4. OLED 1,3"  128×64  SH1106  (I2C)  —  Binghe
+════════════════════════════════════════════════════════════════════════════════
+
+  ESP32 3V3    ──────── OLED VCC
+  ESP32 GND    ──────── OLED GND
+  ESP32 GPIO21 ──────── OLED SDA
+  ESP32 GPIO22 ──────── OLED SCL
+
+  I2C-Adresse: 0x3C  (Standard bei diesem Modul)
+  Falls Display nach dem Einschalten leer bleibt: im Sketch die Zeile
+    U8G2_SH1106_128X64_NONAME_F_HW_I2C oled(U8G2_R0, U8X8_PIN_NONE);
+  ersetzen durch:
+    U8G2_SH1106_128X64_NONAME_F_HW_I2C oled(U8G2_R0, U8X8_PIN_NONE, U8X8_PIN_NONE, U8X8_PIN_NONE);
+  und eine Zeile darunter in setup() vor oled.begin() ergänzen:
+    oled.setI2CAddress(0x3D << 1);
+
+════════════════════════════════════════════════════════════════════════════════
+  5. TASTER  (3×)  —  GTIWUNG 12mm Momentschalter
+════════════════════════════════════════════════════════════════════════════════
+
+  Die Taster haben bereits vorgelötete Drähte — einfach anschließen:
+
+  ESP32 GPIO15 ─────── Taster-Draht 1 ─── Taster ─── Taster-Draht 2 ─── GND  (MENU  )
+  ESP32 GPIO18 ─────── Taster-Draht 1 ─── Taster ─── Taster-Draht 2 ─── GND  (HOCH  )
+  ESP32 GPIO19 ─────── Taster-Draht 1 ─── Taster ─── Taster-Draht 2 ─── GND  (RUNTER)
+
+  Kein externer Widerstand nötig — INPUT_PULLUP wird im Code verwendet.
+  Welcher Draht zu welchem Anschluss geht spielt keine Rolle (SPST Schließer).
+
+════════════════════════════════════════════════════════════════════════════════
+  6. PINBELEGUNG — ÜBERSICHT
+════════════════════════════════════════════════════════════════════════════════
+
+  GPIO  │ Funktion
+  ──────┼──────────────────────────────────────────────
+  4     │ OneWire-Bus (beide DS18B20)
+  15    │ Taster MENU
+  16    │ Relais IN
+  18    │ Taster HOCH
+  19    │ Taster RUNTER
+  21    │ OLED SDA (I2C)
+  22    │ OLED SCL (I2C)
+  VIN   │ 5V-Eingang vom AC-DC Modul (→ Relais VCC, → interne 3V3-Erzeugung)
+  3V3   │ Ausgang: OLED VCC + DS18B20 VCC + Pull-up-Widerstand
+  GND   │ Gemeinsame Masse (AC-DC Modul, ESP32, Relais, OLED, Sensoren, Taster)
+
+================================================================================
+  7. WIFI / WEBSERVER
+================================================================================
+
+  WIFI_SSID und WIFI_PASS am Anfang des Sketches eintragen.
+  Nach dem Einschalten IP-Adresse im Serial Monitor (115200 Baud) ablesen —
+  sie wird auch kurz auf dem OLED angezeigt.
+
+  Webseite im Browser aufrufen:  http://<IP-Adresse>/
+
+  Die Seite zeigt:
+    - Pool- und Solar-Temperatur
+    - Temperaturdifferenz (ΔT)
+    - Relais-Zustand (EIN / AUS)
+    - Aktive Betriebsart (AUTO / HAND-EIN / HAND-AUS)
+    - Schaltflächen zum Umschalten der Betriebsart
+    - EIN- und AUS-Schwelle (Delta T)
+
+  Automatische Aktualisierung alle 10 Sekunden.
+
+================================================================================
+  8. KABELVERSCHRAUBUNGEN  —  Gorffy IP68 Set
+================================================================================
+
+  Empfehlung für die Durchführungen:
+    PG7  (Ø 3–6,5 mm)  → DS18B20-Sensorkabel (5 m, dünnes Kabel)
+    PG9  (Ø 4–8 mm)    → Eurostecker-Zuleitung (Eingang AC-DC Modul)
+    PG13.5 (Ø 6–12 mm) → ggf. Pumpen-Zuleitung (230V, 3-adrig)
+
+  Alle Kabeldurchführungen nach dem Einziehen der Kabel fest anziehen,
+  damit die IP68-Dichtung greift.
+
+================================================================================
