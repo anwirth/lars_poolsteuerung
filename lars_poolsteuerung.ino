@@ -56,12 +56,16 @@ enum PumpenModus { AUTO, HAND_EIN, HAND_AUS };
 PumpenModus pumpenModus = AUTO;
 
 // ── Schwellenwert-Grenzen ─────────────────────────────────────────────────────
-static const float DELTA_SCHRITT = 0.5f;
-static const float DELTA_MIN     = 0.5f;
-static const float DELTA_MAX     = 20.0f;
+static const float DELTA_SCHRITT    = 0.5f;
+static const float DELTA_MIN        = 0.5f;
+static const float DELTA_MAX        = 20.0f;
+static const float TEMP_SCHRITT     = 0.5f;
+static const float TEMP_MAX_MIN     = 20.0f;
+static const float TEMP_MAX_MAX     = 40.0f;
 
-static const float DEFAULT_EIN_DELTA = 5.0f;
-static const float DEFAULT_AUS_DELTA = 2.0f;
+static const float DEFAULT_EIN_DELTA   = 5.0f;
+static const float DEFAULT_AUS_DELTA   = 2.0f;
+static const float DEFAULT_MAX_POOL    = 28.0f;
 
 // ── Globale Objekte ───────────────────────────────────────────────────────────
 OneWire           oneWire(ONE_WIRE_PIN);
@@ -82,6 +86,7 @@ String wifiIP   = "kein WiFi";
 
 float einDelta;
 float ausDelta;
+float maxPoolTemp;
 
 uint8_t       anzeigemodus   = 0;
 unsigned long letzteMessungMs  = 0;
@@ -103,15 +108,17 @@ Taster btnRunter = { BTN_RUNTER, HIGH, 0, 0, false };
 // ── Einstellungen (NVS-Flash) ─────────────────────────────────────────────────
 static void einstellungenLaden() {
   prefs.begin("pool", false);
-  einDelta = prefs.getFloat("einDelta", DEFAULT_EIN_DELTA);
-  ausDelta = prefs.getFloat("ausDelta", DEFAULT_AUS_DELTA);
+  einDelta    = prefs.getFloat("einDelta",  DEFAULT_EIN_DELTA);
+  ausDelta    = prefs.getFloat("ausDelta",  DEFAULT_AUS_DELTA);
+  maxPoolTemp = prefs.getFloat("maxPool",   DEFAULT_MAX_POOL);
   prefs.end();
 }
 
 static void einstellungenSpeichern() {
   prefs.begin("pool", false);
-  prefs.putFloat("einDelta", einDelta);
-  prefs.putFloat("ausDelta", ausDelta);
+  prefs.putFloat("einDelta",  einDelta);
+  prefs.putFloat("ausDelta",  ausDelta);
+  prefs.putFloat("maxPool",   maxPoolTemp);
   prefs.end();
 }
 
@@ -210,18 +217,27 @@ static void oledUpdate() {
     oled.drawStr(0, 63, wifiIP.c_str());
 
   } else {
-    oled.drawStr(0, 14, "Schwellen:");
-    oled.drawHLine(0, 17, 128);
+    char buf[24];
 
-    char buf[20];
+    if (anzeigemodus == 3) {
+      oled.drawStr(0, 14, "Max. Pooltemp:");
+      oled.drawHLine(0, 17, 128);
+      snprintf(buf, sizeof(buf), ">MAX: %4.1f\xb0""C", maxPoolTemp);
+      oled.drawStr(0, 46, buf);
+      oled.setFont(u8g2_font_5x8_tf);
+      oled.drawStr(0, 63, "ab hier: Pumpe AUS");
+    } else {
+      oled.drawStr(0, 14, "Schwellen:");
+      oled.drawHLine(0, 17, 128);
 
-    char prefix1 = (anzeigemodus == 1) ? '>' : ' ';
-    snprintf(buf, sizeof(buf), "%cEIN: %4.1f\xb0""C", prefix1, einDelta);
-    oled.drawStr(0, 36, buf);
+      char prefix1 = (anzeigemodus == 1) ? '>' : ' ';
+      snprintf(buf, sizeof(buf), "%cEIN: %4.1f\xb0""C", prefix1, einDelta);
+      oled.drawStr(0, 36, buf);
 
-    char prefix2 = (anzeigemodus == 2) ? '>' : ' ';
-    snprintf(buf, sizeof(buf), "%cAUS: %4.1f\xb0""C", prefix2, ausDelta);
-    oled.drawStr(0, 56, buf);
+      char prefix2 = (anzeigemodus == 2) ? '>' : ' ';
+      snprintf(buf, sizeof(buf), "%cAUS: %4.1f\xb0""C", prefix2, ausDelta);
+      oled.drawStr(0, 56, buf);
+    }
   }
 
   oled.sendBuffer();
@@ -333,6 +349,11 @@ static void handleRoot() {
           "<input type='number' name='aus' min='0.5' max='20' step='0.5' value='";
   html += String(ausDelta, 1);
   html += "'><span class='unit'>&deg;C</span></div>"
+          "<div class='srow'>"
+          "<span>Max Pool</span>"
+          "<input type='number' name='maxpool' min='20' max='40' step='0.5' value='";
+  html += String(maxPoolTemp, 1);
+  html += "'><span class='unit'>&deg;C</span></div>"
           "<div class='btns' style='margin-top:.7em'>"
           "<button type='submit' class='btn active'>Speichern</button>"
           "</div></form></div>";
@@ -356,21 +377,24 @@ static void handleSet() {
 
 static void handleSchwellen() {
   if (server.hasArg("ein") && server.hasArg("aus")) {
-    float neu_ein = server.arg("ein").toFloat();
-    float neu_aus = server.arg("aus").toFloat();
-    // Grenzen einhalten
+    float neu_ein    = server.arg("ein").toFloat();
+    float neu_aus    = server.arg("aus").toFloat();
+    float neu_max    = server.hasArg("maxpool") ? server.arg("maxpool").toFloat() : maxPoolTemp;
     neu_ein = constrain(neu_ein, DELTA_MIN, DELTA_MAX);
     neu_aus = constrain(neu_aus, DELTA_MIN, DELTA_MAX);
-    // EIN muss größer als AUS sein
+    neu_max = constrain(neu_max, TEMP_MAX_MIN, TEMP_MAX_MAX);
     if (neu_aus >= neu_ein) neu_aus = neu_ein - DELTA_SCHRITT;
-    einDelta = neu_ein;
-    ausDelta = neu_aus;
+    einDelta    = neu_ein;
+    ausDelta    = neu_aus;
+    maxPoolTemp = neu_max;
     einstellungenSpeichern();
     oledNeuzeichnen = true;
     Serial.print(F("Schwellen via Web: EIN="));
     Serial.print(einDelta, 1);
     Serial.print(F(" AUS="));
-    Serial.println(ausDelta, 1);
+    Serial.print(ausDelta, 1);
+    Serial.print(F(" MAX-Pool="));
+    Serial.println(maxPoolTemp, 1);
   }
   server.sendHeader("Location", "/");
   server.send(302, "text/plain", "");
@@ -395,7 +419,8 @@ static void handleApiStatus() {
   json += "\"pumpeAn\":" + String(pumpeAn ? "true" : "false") + ",";
   json += "\"modus\":\"" + String(modusStr) + "\",";
   json += "\"einDelta\":" + String(einDelta, 1) + ",";
-  json += "\"ausDelta\":" + String(ausDelta, 1);
+  json += "\"ausDelta\":" + String(ausDelta, 1) + ",";
+  json += "\"maxPoolTemp\":" + String(maxPoolTemp, 1);
   json += "}";
   server.send(200, "application/json", json);
 }
@@ -460,15 +485,31 @@ void setup() {
   }
 
   wm.setAPCallback(wmPortalGestartet);
-  wm.setConfigPortalTimeout(180);  // Portal nach 3 Min. schließen, ohne WiFi weiterfahren
-  wm.setConnectTimeout(20);
+  wm.setConfigPortalTimeout(180);
+  wm.setConnectTimeout(15);
 
   oled.clearBuffer();
   oled.setFont(u8g2_font_7x14B_tf);
   oled.drawStr(0, 20, "WiFi...");
   oled.sendBuffer();
 
-  bool verbunden = wm.autoConnect("Pool-Steuerung");
+  bool verbunden = false;
+  String savedSSID = wm.getWiFiSSID();
+
+  if (savedSSID.length() > 0) {
+    // Zugangsdaten bekannt → direkt verbinden, kein Portal bei Fehler
+    WiFi.begin(savedSSID.c_str(), wm.getWiFiPass().c_str());
+    unsigned long wifiStart = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - wifiStart < 15000) {
+      delay(200);
+    }
+    verbunden = (WiFi.status() == WL_CONNECTED);
+    if (!verbunden)
+      Serial.println(F("WiFi: nicht erreichbar — laeuft offline"));
+  } else {
+    // Keine Zugangsdaten → Portal für Ersteinrichtung
+    verbunden = wm.autoConnect("Pool-Steuerung");
+  }
 
   oled.clearBuffer();
   oled.setFont(u8g2_font_7x14B_tf);
@@ -512,30 +553,44 @@ void loop() {
   // ── MENU kurz: Schwellen-Edit-Modus weiterschalten ───────────────────────
   if (kurzgeklickt(btnMenu)) {
     letzterTasterMs = now;
-    anzeigemodus    = (anzeigemodus + 1) % 3;
+    anzeigemodus    = (anzeigemodus + 1) % 4;
     if (anzeigemodus == 0) einstellungenSpeichern();
     oledNeuzeichnen = true;
   }
 
   // ── HOCH / RUNTER: Schwellenwert anpassen (nur im Edit-Modus) ────────────
   if (anzeigemodus != 0) {
-    float *ziel = (anzeigemodus == 1) ? &einDelta : &ausDelta;
+    if (anzeigemodus == 3) {
+      // Max-Pool-Temp editieren
+      if (kurzgeklickt(btnHoch)) {
+        letzterTasterMs = now;
+        maxPoolTemp = min(maxPoolTemp + TEMP_SCHRITT, TEMP_MAX_MAX);
+        oledNeuzeichnen = true;
+      }
+      if (kurzgeklickt(btnRunter)) {
+        letzterTasterMs = now;
+        maxPoolTemp = max(maxPoolTemp - TEMP_SCHRITT, TEMP_MAX_MIN);
+        oledNeuzeichnen = true;
+      }
+    } else {
+      float *ziel = (anzeigemodus == 1) ? &einDelta : &ausDelta;
 
-    if (kurzgeklickt(btnHoch)) {
-      letzterTasterMs = now;
-      *ziel = min(*ziel + DELTA_SCHRITT, DELTA_MAX);
-      oledNeuzeichnen = true;
-    }
-    if (kurzgeklickt(btnRunter)) {
-      letzterTasterMs = now;
-      *ziel = max(*ziel - DELTA_SCHRITT, DELTA_MIN);
-      oledNeuzeichnen = true;
-    }
+      if (kurzgeklickt(btnHoch)) {
+        letzterTasterMs = now;
+        *ziel = min(*ziel + DELTA_SCHRITT, DELTA_MAX);
+        oledNeuzeichnen = true;
+      }
+      if (kurzgeklickt(btnRunter)) {
+        letzterTasterMs = now;
+        *ziel = max(*ziel - DELTA_SCHRITT, DELTA_MIN);
+        oledNeuzeichnen = true;
+      }
 
-    if (ausDelta >= einDelta) {
-      if (anzeigemodus == 1) einDelta = ausDelta + DELTA_SCHRITT;
-      else                    ausDelta = einDelta - DELTA_SCHRITT;
-      oledNeuzeichnen = true;
+      if (ausDelta >= einDelta) {
+        if (anzeigemodus == 1) einDelta = ausDelta + DELTA_SCHRITT;
+        else                    ausDelta = einDelta - DELTA_SCHRITT;
+        oledNeuzeichnen = true;
+      }
     }
 
     if ((unsigned long)(now - letzterTasterMs) / 1000 >= EDIT_TIMEOUT_S) {
@@ -558,12 +613,13 @@ void loop() {
 
     if (sensoren_ok && pumpenModus == AUTO) {
       float delta = tempSolar - tempPool;
-      if (!pumpeAn && delta >= einDelta) {
-        pumpeAn = true;
-        digitalWrite(RELAY_PIN, HIGH);
-      } else if (pumpeAn && delta < ausDelta) {
+      bool poolZuWarm = (tempPool >= maxPoolTemp);
+      if (pumpeAn && (delta < ausDelta || poolZuWarm)) {
         pumpeAn = false;
         digitalWrite(RELAY_PIN, LOW);
+      } else if (!pumpeAn && delta >= einDelta && !poolZuWarm) {
+        pumpeAn = true;
+        digitalWrite(RELAY_PIN, HIGH);
       }
     }
 
@@ -579,7 +635,8 @@ void loop() {
     Serial.print(F(" Modus:"));    Serial.print(pumpenModus == AUTO     ? F("AUTO")     :
                                                 pumpenModus == HAND_EIN ? F("HAND-EIN") : F("HAND-AUS"));
     Serial.print(F(" EIN-Schw:")); Serial.print(einDelta, 1);
-    Serial.print(F(" AUS-Schw:")); Serial.println(ausDelta, 1);
+    Serial.print(F(" AUS-Schw:")); Serial.print(ausDelta, 1);
+    Serial.print(F(" MAX-Pool:")); Serial.println(maxPoolTemp, 1);
 
     if (anzeigemodus == 0) oledNeuzeichnen = true;
   }
